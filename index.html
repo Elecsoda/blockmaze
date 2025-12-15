@@ -1,0 +1,886 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>翻木块 - 重制版</title>
+    <style>
+        :root {
+            --bg-color: #2c3e50;
+            --panel-bg: #34495e;
+            --text-color: #ecf0f1;
+            --accent-color: #3498db;
+            --tile-ground: #bdc3c7;
+            --tile-wall: #7f8c8d;
+            --tile-goal: #e74c3c;
+            --tile-start: #f39c12;
+            --block-top: #9b59b6;
+            --block-side: #6c3483;
+            --gap: 2px;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            margin: 0;
+            /* 使用 dvh 适应手机浏览器动态地址栏，回退使用 vh */
+            height: 100vh;
+            height: 100dvh; 
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            overflow: hidden; /* 禁止整个页面滚动 */
+            user-select: none;
+        }
+
+        /* 顶部导航栏 - 紧凑设计 */
+        header {
+            width: 100%;
+            padding: 8px 15px;
+            background-color: var(--panel-bg);
+            box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-sizing: border-box;
+            z-index: 20;
+            flex-shrink: 0; /* 防止被挤压 */
+        }
+
+        h1 { margin: 0; font-size: 1.2rem; font-weight: 600; white-space: nowrap; color: #fff; }
+
+        .controls-top { display: flex; gap: 8px; align-items: center; }
+
+        select, button {
+            background-color: var(--bg-color);
+            color: white;
+            border: 1px solid var(--accent-color);
+            padding: 6px 10px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 0.85rem;
+            outline: none;
+            /* 移动端点击高亮去除 */
+            -webkit-tap-highlight-color: transparent; 
+        }
+        button:active { background-color: var(--accent-color); transform: translateY(1px); }
+        button:disabled { opacity: 0.5; cursor: not-allowed; border-color: #7f8c8d; transform: none; }
+
+        .toggle-switch {
+            display: flex; align-items: center; gap: 5px; font-size: 0.8rem; color: #ccc; cursor: pointer; white-space: nowrap;
+        }
+        .toggle-switch input { margin: 0; }
+
+        /* 游戏区域 - 弹性容器 */
+        #game-wrapper {
+            flex-grow: 1; /* 占据剩余空间 */
+            min-height: 0; /* 关键：允许Flex子元素高度小于内容高度，防止溢出 */
+            width: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            position: relative;
+            background: radial-gradient(circle at center, #34495e 0%, #2c3e50 100%);
+            overflow: hidden; 
+        }
+
+        #game-board {
+            position: relative;
+            display: grid;
+            gap: var(--gap);
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            padding: 5px; /* 减小内边距 */
+            border-radius: 4px;
+            background-color: rgba(0,0,0,0.1);
+            /* 确保板子不会超过容器 */
+            max-width: 98%;
+            max-height: 98%;
+        }
+        
+        #game-board.hide-traces .trace-mark { display: none !important; }
+
+        .cell {
+            width: var(--cell-size, 35px);
+            height: var(--cell-size, 35px);
+            border-radius: 2px;
+            position: relative;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-weight: bold;
+            color: rgba(255,255,255,0.9);
+            font-size: 0.8rem;
+        }
+        .cell.ground { background-color: var(--tile-ground); }
+        .cell.wall { background-color: var(--tile-wall); opacity: 0.3; transform: scale(0.8); border-radius: 50%; } 
+        .cell.void { background-color: transparent; }
+        
+        .cell.start { background-color: var(--tile-start); box-shadow: inset 0 0 5px rgba(0,0,0,0.2); }
+        .cell.goal { background-color: var(--tile-goal); box-shadow: inset 0 0 10px rgba(0,0,0,0.2); }
+        .cell.goal::after {
+            content: ''; position: absolute; top:0; left:0; right:0; bottom:0;
+            border: 2px solid white; opacity: 0.5; animation: pulse 1.5s infinite; pointer-events: none;
+        }
+        
+        .cell.marker::before {
+            content: '★'; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            color: #f1c40f; font-size: 1.4em; text-shadow: 1px 1px 2px rgba(0,0,0,0.5); z-index: 2;
+        }
+        .cell.start.marker::before, .cell.goal.marker::before { top: 20%; left: 80%; font-size: 1em; }
+
+        .cell-label { z-index: 1; pointer-events: none; text-shadow: 0 1px 2px rgba(0,0,0,0.3); }
+
+        @keyframes pulse {
+            0% { transform: scale(0.8); opacity: 0.8; }
+            50% { transform: scale(1); opacity: 0.3; }
+            100% { transform: scale(0.8); opacity: 0.8; }
+        }
+
+        /* --- 玩家方块 --- */
+        #player-block {
+            position: absolute; z-index: 20;
+            transition: left 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275), top 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275), width 0.2s ease, height 0.2s ease; 
+            pointer-events: none;
+        }
+
+        .block-inner {
+            width: 100%; height: 100%; background-color: var(--block-top);
+            border-radius: 3px; position: relative; box-shadow: inset 0 0 0 2px rgba(255,255,255,0.1);
+            transition: transform 0.2s ease;
+        }
+        .block-inner::after {
+            content: ''; position: absolute; top: 100%; left: 0; width: 100%;
+            background-color: var(--block-side); border-radius: 0 0 3px 3px;
+            transition: height 0.2s ease; transform-origin: top;
+        }
+
+        #player-block.upright .block-inner { transform: translateY(-15px); }
+        #player-block.upright .block-inner::after { height: 15px; box-shadow: 0 5px 10px rgba(0,0,0,0.4); }
+        #player-block.upright .block-inner::before {
+            content: ''; position: absolute; top: 25%; left: 25%; width: 50%; height: 50%;
+            background: rgba(0,0,0,0.1); border-radius: 2px;
+        }
+        #player-block.lying .block-inner { transform: translateY(-5px); }
+        #player-block.lying .block-inner::after { height: 5px; box-shadow: 0 2px 5px rgba(0,0,0,0.3); }
+
+        .popping .block-inner { filter: brightness(1.2); }
+        .shake { animation: shake 0.3s; }
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-4px); }
+            75% { transform: translateX(4px); }
+        }
+
+        /* --- 足迹标记样式 --- */
+        .trace-mark {
+            position: absolute; display: flex; justify-content: center; align-items: center; pointer-events: none; transition: all 0.2s ease;
+        }
+        .trace-shape {
+            display: flex; justify-content: center; align-items: center; color: #fff; font-size: 9px; font-weight: bold;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.2); border: 1px solid rgba(255,255,255,0.2); transition: all 0.2s ease;
+        }
+        /* 堆叠样式 */
+        .trace-mark.stack-0 .trace-shape {
+            background-color: rgba(52, 152, 219, 0.3); color: rgba(255, 255, 255, 0.6); transform: translate(-6px, -6px) scale(0.85); z-index: 5; border-color: rgba(255,255,255,0.1);
+        }
+        .trace-mark.stack-1 .trace-shape {
+            background-color: rgba(52, 152, 219, 0.6); color: rgba(255, 255, 255, 0.8); transform: translate(0, 0) scale(0.95); z-index: 6;
+        }
+        .trace-mark.stack-2 .trace-shape {
+            background-color: rgba(52, 152, 219, 1.0); color: #fff; transform: translate(6px, 6px) scale(1.05); z-index: 7; box-shadow: 2px 2px 4px rgba(0,0,0,0.3); border-color: rgba(255,255,255,0.8);
+        }
+
+        .trace-mark.upright .trace-shape { width: 50%; height: 50%; border-radius: 50%; }
+        .trace-mark.horizontal .trace-shape { width: 80%; height: 15%; border-radius: 10px; }
+        .trace-mark.vertical .trace-shape { width: 15%; height: 80%; border-radius: 10px; }
+
+        /* 底部工具栏 - 适配手机 */
+        footer {
+            padding: 8px 10px 0 10px; /* 底部padding交由copyright处理 */
+            background-color: var(--panel-bg);
+            width: 100%;
+            display: flex;
+            justify-content: center;
+            gap: 10px;
+            flex-wrap: wrap; /* 允许换行 */
+            z-index: 20;
+            flex-shrink: 0; /* 防止被挤压 */
+            box-sizing: border-box;
+        }
+        
+        /* 版权信息 */
+        .copyright {
+            width: 100%;
+            text-align: center;
+            font-size: 0.7rem;
+            color: rgba(236, 240, 241, 0.5);
+            background-color: var(--panel-bg);
+            padding: 4px 0 6px 0;
+            padding-bottom: max(6px, env(safe-area-inset-bottom));
+            flex-shrink: 0;
+            z-index: 20;
+        }
+
+        /* 移动端媒体查询优化 */
+        @media (max-width: 600px) {
+            header {
+                flex-direction: column; /* 竖向排列 */
+                gap: 5px;
+            }
+            h1 {
+                display: block; /* 确保标题显示 */
+                width: 100%;
+                text-align: center;
+                margin-bottom: 2px;
+                font-size: 1.1rem;
+            }
+            .controls-top { 
+                width: 100%; 
+                justify-content: center; 
+                flex-wrap: wrap; /* 允许按钮换行以防溢出 */
+            }
+            
+            select, button {
+                padding: 6px 8px;
+                font-size: 0.8rem;
+            }
+            
+            /* 底部按钮文字适配 */
+            footer button {
+                flex: 1; 
+                min-width: 80px;
+                white-space: nowrap;
+                padding: 8px 5px;
+                font-size: 0.8rem;
+            }
+
+            .mobile-hint {
+                bottom: 60px;
+                font-size: 0.75rem;
+                opacity: 0.5;
+            }
+            
+            #player-block.upright .block-inner { transform: translateY(-10px); }
+            #player-block.upright .block-inner::after { height: 10px; }
+        }
+
+        #overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.85); display: flex; flex-direction: column;
+            justify-content: center; align-items: center; z-index: 100;
+            opacity: 0; pointer-events: none; transition: opacity 0.3s;
+        }
+        #overlay.active { opacity: 1; pointer-events: all; }
+        #overlay h2 { font-size: 2.5rem; color: #2ecc71; margin-bottom: 10px; text-align: center; }
+        #overlay p { color: #ccc; font-size: 1.1rem; margin-bottom: 20px; text-align: center; }
+        
+        #toast {
+            position: absolute; top: 60px;
+            background: rgba(0,0,0,0.8); color: #f1c40f;
+            padding: 8px 16px; border-radius: 20px;
+            font-size: 0.85rem; pointer-events: none; opacity: 0;
+            transition: opacity 0.5s; z-index: 90; text-align: center; max-width: 80%;
+        }
+        #toast.show { opacity: 1; }
+
+        .mobile-hint {
+            position: absolute; bottom: 80px;
+            color: rgba(255,255,255,0.2); font-size: 0.9rem; pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <h1>Blockmaze</h1>
+        <div class="controls-top">
+            <select id="level-select">
+                <option value="0">关卡 1</option>
+                <option value="1">关卡 2</option>
+                <option value="2">关卡 3</option>
+                <option value="3">关卡 4</option>
+                <option value="4">关卡 5</option>
+                <option value="5">关卡 6</option>
+            </select>
+            <label class="toggle-switch">
+                <input type="checkbox" id="trace-toggle"> 显示足迹
+            </label>
+            <button id="clear-trace-btn">清除足迹</button>
+            <button id="restart-btn">重置关卡</button>
+        </div>
+    </header>
+
+    <div id="game-wrapper">
+        <div id="toast">提示信息</div>
+        <div id="game-board" class="hide-traces">
+            <div id="player-block" class="upright">
+                <div class="block-inner"></div>
+            </div>
+        </div>
+        <div class="mobile-hint">滑动屏幕翻动木块</div>
+    </div>
+
+    <footer>
+        <button id="mark-btn">标记中转站</button>
+        <button id="load-mark-btn" disabled>回到标记点</button>
+        <button id="cheat-btn" style="border-color: #e74c3c; color: #e74c3c;">从终点出发</button>
+    </footer>
+    <div class="copyright">@孙维刚教育研究院</div>
+
+    <div id="overlay">
+        <h2 id="win-title">VICTORY!</h2>
+        <p id="win-desc">Target Reached</p>
+        <button id="next-level-btn" style="font-size: 1.2rem; padding: 10px 30px;">下一关</button>
+        <button id="continue-game-btn" style="margin-top:10px; background:transparent; border:1px solid #7f8c8d; font-size:0.9rem;">留在此关继续探索</button>
+    </div>
+
+    <script>
+        const levels = [
+            // Level 1
+            [
+                ['#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#'],
+                ['#', '-', '-', '-', '#', '#', '#', '#', '#', '#', '#', '#'],
+                ['#', '-', 'o', '-', '-', '-', '-', '#', '#', '#', '#', '#'],
+                ['#', '-', '-', '-', '-', '-', '-', '-', '-', '-', '#', '#'],
+                ['#', '#', '-', '-', '-', '-', '-', '-', '-', '-', '-', '#'],
+                ['#', '#', '#', '#', '#', '#', '-', '-', '@', '-', '-', '#'],
+                ['#', '#', '#', '#', '#', '#', '#', '-', '-', '-', '#', '#'],
+                ['#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#']
+            ],
+            // Level 2
+            [
+                ['#', '#', '#', '#', '#', '#', '#', '#', '#'],
+                ['#', '-', '-', '@', '#', '-', 'o', '-', '#'],
+                ['#', '-', '-', '-', '#', '-', '-', '-', '#'],
+                ['#', '-', '-', '#', '-', '-', '-', '#', '#'],
+                ['#', '-', '-', '-', '-', '-', '-', '-', '#'],
+                ['#', '-', '-', '-', '#', '-', '-', '-', '#'],
+                ['#', '#', '#', '#', '#', '#', '#', '#', '#']
+            ],
+            // Level 3
+            [
+                ['#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#'],
+                ['#', '#', '#', '#', '#', '#', '#', '-', '-', '-', '-', '-', '-', '-', '#', '#'],
+                ['#', '-', '-', '-', '-', '#', '#', '-', '-', '-', '#', '#', '-', '-', '#', '#'],
+                ['#', '-', '-', '-', '-', '-', '-', '-', '-', '-', '#', '#', '-', '-', '-', '#'],
+                ['#', '-', 'o', '-', '-', '#', '#', '#', '#', '#', '#', '#', '-', '-', '@', '#'],
+                ['#', '-', '-', '-', '-', '#', '#', '#', '#', '#', '#', '#', '-', '-', '-', '#'],
+                ['#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '-', '-', '#'],
+                ['#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#']
+            ],
+            // Level 4
+            [
+                ['#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#'],
+                ['#', '#', '#', '-', '-', '-', '-', '-', '-', '#', '#', '#', '#', '#'],
+                ['#', '#', '#', '-', '#', '#', '-', '-', '-', '#', '#', '#', '#', '#'],
+                ['#', '#', '#', '-', '#', '#', '-', '-', '-', '-', '-', '#', '#', '#'],
+                ['#', 'o', '-', '-', '#', '#', '#', '#', '#', '-', '-', '-', '-', '#'],
+                ['#', '#', '-', '-', '-', '#', '#', '#', '#', '-', '-', '@', '-', '#'],
+                ['#', '#', '-', '-', '-', '#', '#', '#', '#', '#', '-', '-', '-', '#'],
+                ['#', '#', '#', '#', '-', '#', '#', '-', '-', '#', '#', '#', '#', '#'],
+                ['#', '#', '#', '#', '-', '-', '-', '-', '-', '#', '#', '#', '#', '#'],
+                ['#', '#', '#', '#', '-', '-', '-', '-', '-', '#', '#', '#', '#', '#'],
+                ['#', '#', '#', '#', '#', '-', '-', '-', '#', '#', '#', '#', '#', '#'],
+                ['#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#', '#']
+            ],
+            // Level 5
+            [
+                ['#', '#', '#', '#', '#', '#', '#', '#', '#', '#'],
+                ['#', 'o', '-', '-', '-', '-', '-', '-', '-', '#'],
+                ['#', '@', '-', '#', '#', '#', '-', '-', '-', '#'],
+                ['#', '-', '-', '-', '-', '-', '-', '-', '-', '#'],
+                ['#', '-', '#', '-', '-', '-', '-', '-', '-', '#'],
+                ['#', '-', '-', '#', '#', '-', '#', '#', '-', '#'],
+                ['#', '-', '#', '-', '-', '-', '-', '-', '-', '#'],
+                ['#', '-', '-', '-', '-', '-', '-', '-', '-', '#'],
+                ['#', '-', '-', '-', '-', '-', '#', '-', '-', '#'],
+                ['#', '-', '-', '-', '-', '-', '-', '-', '-', '#'],
+                ['#', '#', '#', '#', '#', '#', '#', '#', '#', '#']
+            ],
+            // Level 6
+            [
+                ['#', '#', '#', '#', '#', '#', '#', '#', '#', '#'],
+                ['#', '-', '-', '-', '-', '-', '#', '#', '#', '#'],
+                ['#', '-', '#', '#', '-', '-', '#', '-', '-', '#'],
+                ['#', '-', '-', '-', '-', '-', '#', '-', '-', '#'],
+                ['#', '-', '@', 'o', '#', '-', '-', '-', '-', '#'],
+                ['#', '#', '-', '-', '#', '-', '-', '-', '#', '#'],
+                ['#', '#', '-', '#', '-', '-', '#', '-', '-', '#'],
+                ['#', '-', '-', '-', '-', '#', '-', '-', '-', '#'],
+                ['#', '-', '-', '-', '-', '-', '-', '-', '-', '#'],
+                ['#', '#', '#', '#', '#', '#', '#', '#', '#', '#']
+            ]
+        ];
+
+        const GameState = {
+            currentLevelIndex: 0,
+            mapData: [],
+            block: { row: 0, col: 0, orientation: 'upright' },
+            startPos: { row: 0, col: 0 },
+            goalPos: { row: 0, col: 0 },
+            waypoint: null,
+            isMoving: false,
+            cellSize: 40,
+            gameMode: 'normal', 
+            traceEnabled: false,
+            stepCounter: 0,
+            traces: [] 
+        };
+
+        const boardEl = document.getElementById('game-board');
+        const playerEl = document.getElementById('player-block');
+        const levelSelect = document.getElementById('level-select');
+        const overlay = document.getElementById('overlay');
+        const toastEl = document.getElementById('toast');
+        const traceToggle = document.getElementById('trace-toggle');
+        const clearTraceBtn = document.getElementById('clear-trace-btn');
+
+        function init() {
+            loadLevel(0);
+            bindEvents();
+            window.addEventListener('resize', () => {
+                // 简单的防抖
+                clearTimeout(window.resizeTimer);
+                window.resizeTimer = setTimeout(resizeBoard, 100);
+            });
+        }
+
+        function loadLevel(index) {
+            GameState.currentLevelIndex = index;
+            levelSelect.value = index;
+            GameState.mapData = levels[index].map(row => [...row]);
+            
+            clearWaypoint();
+            clearTraces();
+
+            parseMapInfo();
+            renderBoard();
+            
+            resetPlayer('normal', true); 
+            resizeBoard();
+            hideOverlay();
+        }
+
+        function clearWaypoint() {
+            GameState.waypoint = null;
+            document.querySelectorAll('.marker').forEach(el => el.classList.remove('marker'));
+            document.getElementById('load-mark-btn').disabled = true;
+        }
+
+        function clearTraces() {
+            document.querySelectorAll('.trace-mark').forEach(el => el.remove());
+            GameState.stepCounter = 0;
+            GameState.traces = [];
+        }
+
+        function parseMapInfo() {
+            for(let r=0; r<GameState.mapData.length; r++) {
+                for(let c=0; c<GameState.mapData[r].length; c++) {
+                    const char = GameState.mapData[r][c];
+                    if (char === 'o') {
+                        GameState.startPos = { row: r, col: c };
+                        GameState.mapData[r][c] = '-';
+                    } else if (char === '@') {
+                        GameState.goalPos = { row: r, col: c };
+                    }
+                }
+            }
+        }
+
+        function resetPlayer(mode = 'normal', shouldClearTraces = false) {
+            GameState.gameMode = mode;
+            GameState.isMoving = false;
+            
+            if (shouldClearTraces) {
+                clearTraces();
+            }
+
+            if (mode === 'normal') {
+                GameState.block = { 
+                    row: GameState.startPos.row, 
+                    col: GameState.startPos.col, 
+                    orientation: 'upright' 
+                };
+                showToast(shouldClearTraces ? "关卡重置" : "已回到起点");
+            } else if (mode === 'reverse') {
+                GameState.block = { 
+                    row: GameState.goalPos.row, 
+                    col: GameState.goalPos.col, 
+                    orientation: 'upright' 
+                };
+                showToast("逆向挑战：回到起点");
+            }
+            
+            addTrace();
+            updateBlockVisual();
+        }
+
+        function renderBoard() {
+            const block = playerEl;
+            boardEl.innerHTML = '';
+            boardEl.appendChild(block);
+
+            const rows = GameState.mapData.length;
+            const cols = GameState.mapData[0].length;
+            boardEl.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+            boardEl.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
+
+            for(let r=0; r<rows; r++) {
+                for(let c=0; c<cols; c++) {
+                    const cell = document.createElement('div');
+                    cell.classList.add('cell');
+                    cell.dataset.row = r;
+                    cell.dataset.col = c;
+                    
+                    const char = GameState.mapData[r][c];
+                    if (char === '#') cell.classList.add('void');
+                    else if (char === '-') cell.classList.add('ground');
+                    else if (char === '@') {
+                        cell.classList.add('goal');
+                        const label = document.createElement('span');
+                        label.className = 'cell-label';
+                        label.textContent = '终';
+                        cell.appendChild(label);
+                    }
+                    else if (char === '*') cell.classList.add('ground', 'marker');
+                    
+                    if(r === GameState.startPos.row && c === GameState.startPos.col) {
+                        cell.classList.add('start');
+                        const label = document.createElement('span');
+                        label.className = 'cell-label';
+                        label.textContent = '起';
+                        cell.appendChild(label);
+                    }
+                    boardEl.appendChild(cell);
+                }
+            }
+        }
+
+        function resizeBoard() {
+            const wrapper = document.getElementById('game-wrapper');
+            // 获取 wrapper 的实际可用尺寸（排除 padding）
+            const availW = wrapper.clientWidth;
+            const availH = wrapper.clientHeight;
+            
+            const mapW = GameState.mapData[0].length;
+            const mapH = GameState.mapData.length;
+            
+            // 计算最大格宽，留出 20px 缓冲
+            const maxW = (availW - 20) / mapW;
+            const maxH = (availH - 20) / mapH;
+            
+            // 限制最大格子为 60px，最小不需要限制（但太小会看不清）
+            const size = Math.floor(Math.min(maxW, maxH, 60));
+            
+            GameState.cellSize = size;
+            document.documentElement.style.setProperty('--cell-size', `${size}px`);
+            
+            updateAllTracesVisual();
+            updateBlockVisual(false); 
+        }
+
+        function addTrace() {
+            if (!GameState.traceEnabled) return;
+
+            const { row, col, orientation } = GameState.block;
+            const step = GameState.stepCounter++;
+
+            const sameLocTraces = GameState.traces.filter(t => 
+                t.dataset.row == row && t.dataset.col == col
+            );
+            
+            if (sameLocTraces.length >= 3) {
+                const toRemove = sameLocTraces[0];
+                toRemove.remove();
+                const idx = GameState.traces.indexOf(toRemove);
+                if (idx > -1) GameState.traces.splice(idx, 1);
+                sameLocTraces.shift(); 
+            }
+
+            const traceEl = document.createElement('div');
+            traceEl.className = `trace-mark ${orientation}`; 
+            
+            const shapeEl = document.createElement('div');
+            shapeEl.className = 'trace-shape';
+            shapeEl.textContent = step;
+            traceEl.appendChild(shapeEl);
+
+            traceEl.dataset.row = row;
+            traceEl.dataset.col = col;
+            traceEl.dataset.orientation = orientation;
+
+            boardEl.insertBefore(traceEl, playerEl);
+            GameState.traces.push(traceEl);
+            
+            const currentStack = [...sameLocTraces, traceEl];
+            updateStackVisuals(currentStack);
+
+            updateSingleTraceVisual(traceEl, row, col, orientation);
+        }
+
+        function updateStackVisuals(traceList) {
+            traceList.forEach((el, index) => {
+                el.classList.remove('stack-0', 'stack-1', 'stack-2');
+                const offset = 3 - traceList.length;
+                const stackIndex = index + offset; 
+                if(stackIndex >= 0) el.classList.add(`stack-${stackIndex}`);
+            });
+        }
+
+        function updateAllTracesVisual() {
+            GameState.traces.forEach(el => {
+                const r = parseInt(el.dataset.row);
+                const c = parseInt(el.dataset.col);
+                const o = el.dataset.orientation;
+                updateSingleTraceVisual(el, r, c, o);
+            });
+        }
+
+        function updateSingleTraceVisual(el, row, col, orientation) {
+            const size = GameState.cellSize;
+            const gap = 2;
+            const padding = 5; // 与 CSS #game-board padding 保持一致
+            const leftVal = padding + col * (size + gap);
+            const topVal = padding + row * (size + gap);
+
+            el.style.left = `${leftVal}px`;
+            el.style.top = `${topVal}px`;
+            
+            if (orientation === 'upright') {
+                el.style.width = `${size}px`;
+                el.style.height = `${size}px`;
+            } else if (orientation === 'horizontal') {
+                el.style.width = `${size * 2 + gap}px`;
+                el.style.height = `${size}px`;
+            } else {
+                el.style.width = `${size}px`;
+                el.style.height = `${size * 2 + gap}px`;
+            }
+        }
+
+        function move(direction) {
+            if (GameState.isMoving) return;
+
+            const { row, col, orientation } = GameState.block;
+            let nextState = { ...GameState.block };
+
+            if (direction === 'up') {
+                if (orientation === 'upright') nextState = { row: row - 2, col, orientation: 'vertical' };
+                else if (orientation === 'vertical') nextState = { row: row - 1, col, orientation: 'upright' };
+                else nextState = { row: row - 1, col, orientation: 'horizontal' };
+            } else if (direction === 'down') {
+                if (orientation === 'upright') nextState = { row: row + 1, col, orientation: 'vertical' };
+                else if (orientation === 'vertical') nextState = { row: row + 2, col, orientation: 'upright' };
+                else nextState = { row: row + 1, col, orientation: 'horizontal' };
+            } else if (direction === 'left') {
+                if (orientation === 'upright') nextState = { row, col: col - 2, orientation: 'horizontal' };
+                else if (orientation === 'horizontal') nextState = { row, col: col - 1, orientation: 'upright' };
+                else nextState = { row, col: col - 1, orientation: 'vertical' };
+            } else if (direction === 'right') {
+                if (orientation === 'upright') nextState = { row, col: col + 1, orientation: 'horizontal' };
+                else if (orientation === 'horizontal') nextState = { row, col: col + 2, orientation: 'upright' };
+                else nextState = { row, col: col + 1, orientation: 'vertical' };
+            }
+
+            if (isValidPosition(nextState)) {
+                GameState.block = nextState;
+                GameState.isMoving = true;
+                
+                playerEl.classList.add('popping');
+                updateBlockVisual();
+                addTrace(); 
+                
+                setTimeout(() => {
+                    playerEl.classList.remove('popping');
+                    GameState.isMoving = false;
+                    checkWin();
+                }, 220);
+            } else {
+                playerEl.classList.add('shake');
+                setTimeout(() => playerEl.classList.remove('shake'), 300);
+            }
+        }
+
+        function isValidPosition(state) {
+            const { row, col, orientation } = state;
+            const rows = GameState.mapData.length;
+            const cols = GameState.mapData[0].length;
+            const isSafe = (r, c) => {
+                if (r < 0 || r >= rows || c < 0 || c >= cols) return false;
+                const cell = GameState.mapData[r][c];
+                return cell !== '#' && cell !== undefined;
+            };
+
+            if (orientation === 'upright') return isSafe(row, col);
+            else if (orientation === 'horizontal') return isSafe(row, col) && isSafe(row, col + 1);
+            else if (orientation === 'vertical') return isSafe(row, col) && isSafe(row + 1, col);
+            return false;
+        }
+
+        function updateBlockVisual(animate = true) {
+            const { row, col, orientation } = GameState.block;
+            const size = GameState.cellSize;
+            const gap = 2; 
+            const padding = 5; // #game-board padding
+            const leftVal = padding + col * (size + gap);
+            const topVal = padding + row * (size + gap);
+
+            playerEl.style.left = `${leftVal}px`;
+            playerEl.style.top = `${topVal}px`;
+            
+            playerEl.classList.remove('upright', 'lying');
+            if(orientation === 'upright') {
+                playerEl.classList.add('upright');
+                playerEl.style.width = `${size}px`;
+                playerEl.style.height = `${size}px`;
+            } else {
+                playerEl.classList.add('lying');
+                if (orientation === 'horizontal') {
+                    playerEl.style.width = `${size * 2 + gap}px`;
+                    playerEl.style.height = `${size}px`;
+                } else {
+                    playerEl.style.width = `${size}px`;
+                    playerEl.style.height = `${size * 2 + gap}px`;
+                }
+            }
+            
+            playerEl.style.transition = animate ? 
+                'left 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275), top 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275), width 0.2s ease, height 0.2s ease' 
+                : 'none';
+        }
+
+        function checkWin() {
+            const { row, col, orientation } = GameState.block;
+            if (orientation !== 'upright') return;
+
+            const atStart = (row === GameState.startPos.row && col === GameState.startPos.col);
+            const atGoal = (row === GameState.goalPos.row && col === GameState.goalPos.col);
+
+            if (GameState.gameMode !== 'reverse' && atGoal) {
+                showVictory("关卡完成!", "成功抵达终点！");
+                return;
+            }
+
+            if (GameState.gameMode === 'reverse' && atStart) {
+                showVictory("逆向挑战成功!", "成功从终点回到起点！");
+                return;
+            }
+        }
+
+        function showVictory(title, desc) {
+            document.getElementById('win-title').innerText = title;
+            document.getElementById('win-desc').innerText = desc;
+            overlay.classList.add('active');
+        }
+
+        function hideOverlay() {
+            overlay.classList.remove('active');
+        }
+
+        function showToast(msg) {
+            toastEl.innerText = msg;
+            toastEl.classList.add('show');
+            setTimeout(() => {
+                toastEl.classList.remove('show');
+            }, 3000);
+        }
+
+        function bindEvents() {
+            levelSelect.addEventListener('change', (e) => loadLevel(parseInt(e.target.value)));
+            
+            traceToggle.addEventListener('change', (e) => {
+                GameState.traceEnabled = e.target.checked;
+                if (GameState.traceEnabled) {
+                    boardEl.classList.remove('hide-traces');
+                    if (GameState.traces.length === 0) addTrace();
+                } else {
+                    boardEl.classList.add('hide-traces');
+                }
+            });
+
+            clearTraceBtn.addEventListener('click', () => {
+                clearTraces();
+                showToast("足迹已清空");
+                if (GameState.traceEnabled) addTrace();
+            });
+
+            document.getElementById('restart-btn').addEventListener('click', () => {
+                clearWaypoint();
+                loadLevel(GameState.currentLevelIndex);
+                showToast("关卡已重置");
+            });
+            
+            document.getElementById('next-level-btn').addEventListener('click', () => {
+                let next = GameState.currentLevelIndex + 1;
+                if (next >= levels.length) next = 0;
+                loadLevel(next);
+            });
+
+            document.getElementById('continue-game-btn').addEventListener('click', hideOverlay);
+
+            document.getElementById('mark-btn').addEventListener('click', () => {
+                if (GameState.block.orientation !== 'upright') {
+                    showToast("只能在直立状态下设置！");
+                    return;
+                }
+                if(GameState.waypoint) {
+                    const oldEl = document.querySelector(`.cell[data-row='${GameState.waypoint.row}'][data-col='${GameState.waypoint.col}']`);
+                    if(oldEl) oldEl.classList.remove('marker');
+                }
+                GameState.waypoint = { ...GameState.block };
+                
+                const newEl = document.querySelector(`.cell[data-row='${GameState.block.row}'][data-col='${GameState.block.col}']`);
+                if(newEl) newEl.classList.add('marker');
+                
+                document.getElementById('load-mark-btn').disabled = false;
+                showToast("中转点已设置");
+            });
+
+            document.getElementById('load-mark-btn').addEventListener('click', () => {
+                if (GameState.waypoint) {
+                    GameState.block = { ...GameState.waypoint };
+                    addTrace(); 
+                    updateBlockVisual();
+                    showToast("已回到中转点");
+                }
+            });
+
+            document.getElementById('cheat-btn').addEventListener('click', () => {
+                resetPlayer('reverse', false);
+            });
+
+            document.addEventListener('keydown', (e) => {
+                if (overlay.classList.contains('active')) return;
+                switch(e.key) {
+                    case 'ArrowUp': move('up'); break;
+                    case 'ArrowDown': move('down'); break;
+                    case 'ArrowLeft': move('left'); break;
+                    case 'ArrowRight': move('right'); break;
+                }
+            });
+
+            let touchStartX = 0, touchStartY = 0;
+            const wrapper = document.getElementById('game-wrapper');
+            wrapper.addEventListener('touchstart', (e) => {
+                touchStartX = e.changedTouches[0].screenX;
+                touchStartY = e.changedTouches[0].screenY;
+            }, {passive: false});
+
+            wrapper.addEventListener('touchend', (e) => {
+                if (overlay.classList.contains('active')) return;
+                const dx = e.changedTouches[0].screenX - touchStartX;
+                const dy = e.changedTouches[0].screenY - touchStartY;
+                if (Math.abs(dx) > Math.abs(dy)) {
+                    if (Math.abs(dx) > 30) move(dx > 0 ? 'right' : 'left');
+                } else {
+                    if (Math.abs(dy) > 30) move(dy > 0 ? 'down' : 'up');
+                }
+                e.preventDefault();
+            }, {passive: false});
+        }
+
+        init();
+    </script>
+</body>
+</html>
